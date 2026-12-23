@@ -46,6 +46,19 @@ class PixmapSourceConfig:
         }
 
 
+class GeometrySourceConfig:
+
+    def __init__(self, path: str):
+        self.path: str = path
+    
+    @classmethod
+    def fromdict(cls, d: dict):
+        return cls(d["path"])
+    
+    def todict(self) -> dict:
+        return { "path": self.path }
+
+
 def parse_bool_arg(arg: bool | str | None, default: bool) -> bool:
     if arg is None:
         return default
@@ -177,6 +190,7 @@ class Config:
             lock_mode: str | int | LockMode | None = None,
             interpolation_steps: int = 1,
             pixmap_sources: list[PixmapSourceConfig] = [],
+            geometry_sources: list[GeometrySourceConfig] = [],
             layers: list[LayerConfig] = [],
             compositor_background: str | None = None,
             output_path: str | list[str] | None = None,
@@ -220,6 +234,9 @@ class Config:
 
         # Pixmap Args
         self.pixmap_sources = pixmap_sources
+
+        # Geometry Args
+        self.geometry_sources = geometry_sources
 
         # Compositor Args
         self.layers = layers
@@ -277,6 +294,7 @@ class Config:
             lock_mode=d.get("lock_mode", LockMode.STAY),
             interpolation_steps=d.get("interpolation_steps", 1),
             pixmap_sources=[PixmapSourceConfig.fromdict(dd) for dd in d.get("pixmap_sources", [])],
+            geometry_sources=[GeometrySourceConfig.fromdict(dd) for dd in d.get("geometry_sources", [])],
             layers=[LayerConfig.fromdict(dd) for dd in d.get("layers", [])],
             compositor_background=d.get("compositor_background", "#ffffff"),
             output_path=d.get("output_path", None),
@@ -308,6 +326,7 @@ class Config:
             "lock_mode": self.lock_mode.value,
             "interpolation_steps": self.interpolation_steps,
             "pixmap_sources": [x.todict() for x in self.pixmap_sources],
+            "geometry_sources": [x.todict() for x in self.geometry_sources],
             "layers": [x.todict() for x in self.layers],
             "compositor_background": self.compositor_background,
             "output_path": self.output_path,

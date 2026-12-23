@@ -29,6 +29,7 @@ import tqdm
 from .config import Config
 from .flow import FlowSource
 from .pixmap import PixmapSource
+from .geometry import GeometrySource
 from .compositor import PixmapSourceInterface, Compositor
 from .output import VideoOutput, ZipOutput, NumpyOutput
 from .output.render import render1d, render2d
@@ -207,6 +208,7 @@ class Pipeline:
         self.flow_source: FlowSource.Builder | None = None
         self.pixmap_processes: list[SourceProcess] = []
         self.output_processes: list[OutputProcess] = []
+        self.geometry_sources: list[GeometrySource] = []
         self.extra_flow_sources: list[FlowSource.Builder] = []
         self.extra_flow_queues: list[multiprocessing.Queue] = []
         self.extra_flow_processes: list[SourceProcess] = []
@@ -425,8 +427,6 @@ class Pipeline:
                     bs_width_second, bs_height_second, *_ = shape_info
                     if bs_width_second != bs_width or bs_height_second != bs_height:
                         raise ValueError(f"Pixmap sources must have the same dimensions, found {bs_width}x{bs_height} and {bs_width_second}x{bs_height_second}")
-                
-                
                 pixmap_sources_loaded += 1
                 self.logger.debug("Received metadata message from a pixmap process [%d/%d]", pixmap_sources_loaded, pixmap_sources_to_load)
                 if pixmap_sources_loaded >= pixmap_sources_to_load:
@@ -450,6 +450,10 @@ class Pipeline:
             self.fs_height_factor = bs_height // self.fs_height
             self.logger.debug("Flow and pixmap dimension do not match. Setting scaling factors to %dx%d", self.fs_width_factor, self.fs_height_factor)
     
+    def _setup_geometry_sources(self):
+        for i, config in enumerate(self.config.geometry_sources):
+            self.geometry_sources.append(GeometrySource.from_args(config.path))
+
     def _setup_compositor(self):
         assert self.fs_width is not None and self.fs_height is not None
         height = int(self.fs_height * self.fs_height_factor)
@@ -538,6 +542,9 @@ class Pipeline:
             self.flow_output.write_array(numpy.round(flow).astype(int) if self.round_flow else flow)
         return flow
 
+    def _update_geometries(self, flow: Flow):
+        pass # TODO: implement
+
     def _update_output(self, flow: Flow) -> bool:
         assert self.compositor is not None
         out_frame = None
@@ -552,7 +559,7 @@ class Pipeline:
             for oq in self.output_queues:
                 oq.put(out_frame, timeout=1)
         return True
-    
+
     def _setup(self):
         self._setup_logging()
         self.logger = logging.getLogger(__name__)
@@ -566,6 +573,7 @@ class Pipeline:
         self._setup_flow_export()
         self._setup_pixmap_sources()
         self._wait_for_pixmap_sources()
+        self._setup_geometry_sources()
         self.metadata_queue.close()
         self.logger.debug("Closed metadata queue")
         self._setup_compositor()
@@ -595,6 +603,7 @@ class Pipeline:
                 if flow is None:
                     break
                 self.compositor.update(flow)
+                self._update_geometries(flow)
                 if not self._update_output(flow):
                     break
                 self.cursor += 1

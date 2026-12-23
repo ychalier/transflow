@@ -24,6 +24,8 @@ __pycache__
 *.bbl
 *.blg
 
+*.svg
+
 assets/*
 profiles
 out/*

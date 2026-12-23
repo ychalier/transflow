@@ -1,0 +1,286 @@
+"""
+The objective: mosh SVG files using the flow.
+We first need to parse the SVG into a nice point representation:
+- only a set of individual paths, with any transformations applied
+- keep track of path attributes (such as style, stroke, etc.)
+- paths are split into a list of points, either regular points, or control points
+"""
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+from xml.etree import ElementTree
+from xml.etree.ElementTree import Element
+
+SVG_NS = "{http://www.w3.org/2000/svg}"
+
+
+class Point:
+    def __init__(self, x: float, y: float, control: bool):
+        self.x = x
+        self.y = y
+        self.control = control
+
+    def __str__(self):
+        return f"({self.x}, {self.y}, {'C' if self.control else 'N'})"
+
+    def __repr__(self):
+        return f"Point({self.x}, {self.y}, {'C' if self.control else 'N'})"
+
+    def __eq__(self, value: object) -> bool:
+        if not isinstance(value, Point):
+            return False
+        return self.x == value.x and self.y == value.y and self.control == other.control
+
+    def __hash__(self):
+        return hash((self.x, self.y, self.control))
+
+    def __add__(self, other) -> "Point":
+        if isinstance(other, Point):
+            return Point(self.x + other.x, self.y + other.y, self.control)
+        raise TypeError()
+
+    def __radd__(self, other):
+        if isinstance(other, Point):
+            self.x += other.x
+            self.y += other.y
+        raise TypeError()
+
+    def __sub__(self, other):
+        if isinstance(other, Point):
+            return Point(self.x - other.x, self.y - other.y, self.control)
+        raise TypeError()
+
+    def __rmul__(self, alpha: float):
+        return Point(alpha * self.x, alpha * self.y, self.control)
+
+    def __truediv__(self, value: object):
+        if isinstance(value, int) or isinstance(value, float):
+            return Point(self.x / value, self.y / value, self.control)
+        raise TypeError()
+
+    def to_tuple(self) -> tuple[float, float]:
+        return (self.x, self.y)
+
+    def copy(self) -> "Point":
+        return Point(self.x, self.y, self.control)
+
+    @classmethod
+    def from_tokens(cls, tokens: list[str], i: int, control: bool):
+        if len(tokens) < i + 2:
+            raise IndexError(f"Cannot read token at {i} and {i + 1} when there are {len(tokens)} tokens")
+        return cls(float(tokens[i]), float(tokens[i + 1]), control)
+
+    @property
+    def norm(self) -> float:
+        return (self.x * self.x + self.y * self.y) ** .5
+
+    def normalized(self) -> "Point":
+        norm_ = self.norm
+        assert norm_ > 0
+        return Point(self.x / norm_, self.y / norm_, self.control)
+
+    def distance(self, other: "Point") -> float:
+        return ((self.x - other.x) ** 2 + (self.y - other.y) ** 2) ** .5
+
+
+class SvgPathParser:
+
+    COMMANDS = "MLCHVZA"
+
+    def __init__(self, path: str):
+        self.path = path
+        self.tokens: list[str] = re.split("[ ,]", path)
+        self.cursor: Point
+        self.i: int
+
+    def _parse_line(self, line: list[Point], rel: bool, offset: int = 0, curve: bool = False):
+        n = 0
+        while self.i < len(self.tokens) and self.tokens[self.i].upper() not in self.COMMANDS:
+            try:
+                value = Point.from_tokens(self.tokens, self.i + offset, False)
+            except ValueError as err:
+                print("ValueError:", err)
+                print(self.path)
+                left = 0
+                for j in range(self.i + offset):
+                    left += len(self.tokens[j]) + 1
+                print(" " * left + "^")
+                exit(1)
+            point = self.cursor + value if rel else value
+            if curve and n % 3 < 2:
+                point.control = True
+            else:
+                self.cursor = point.copy()
+            line.append(point)
+            n += 1
+            self.i += offset + 2
+
+    def _parse_hv(self, line: list[Point], rel: bool, x: bool):
+        while self.i < len(self.tokens) and self.tokens[self.i].upper() not in self.COMMANDS:
+            value = float(self.tokens[self.i])
+            if x:
+                self.cursor.x = self.cursor.x + value if rel else value
+            else:
+                self.cursor.y = self.cursor.y + value if rel else value
+            line.append(self.cursor.copy())
+            self.i += 1
+
+    def __call__(self) -> list[list[Point]]:
+        lines = []
+        line = []
+        self.cursor = Point(0, 0, False)
+        self.i = 0
+        while self.i < len(self.tokens):
+            cmd = self.tokens[self.i]
+            rel = cmd.lower() == cmd
+            self.i += 1
+            match cmd.upper():
+                case "M":
+                    if line:
+                        lines.append(line[:])
+                    line = []
+                    self._parse_line(line, rel)
+                case "C":
+                    self._parse_line(line, rel, curve=True)
+                case "A":
+                    self._parse_line(line, rel, 5)
+                case "L":
+                    self._parse_line(line, rel)
+                case "H":
+                    self._parse_hv(line, rel, True)
+                case "V":
+                    self._parse_hv(line, rel, False)
+                case "Z":
+                    if line:
+                        lines.append(line[:])
+                        line = []
+                case _:
+                    raise NotImplementedError(cmd)
+        if line:
+            lines.append(line[:])
+        return lines
+
+
+def parse_transform(value: str) -> Callable[[Point], Point]:
+
+    m = re.match(r"^translate\(([\d\.\-,e]+)\)$", value)
+    if m is not None:
+        tx, ty = tuple(map(float, m.group(1).split(",")))
+        offset = Point(tx, ty, False)
+        return lambda vec: vec + offset
+
+    m = re.match(r"^matrix\(([\d\.\-,e]+)\)$", value)
+    if m is not None:
+        a, b, c, d, e, f = tuple(map(float, m.group(1).split(",")))
+        return lambda vec: Point(a * vec.x + c * vec.y + e, b * vec.x + d * vec.y + f, False)
+
+    # TODO: handle scale or rotate?
+
+    raise ValueError(f"Could not parse transform from '{value}'")
+
+
+def parse_style(element: Element) -> dict:
+    style = {}
+    if "style" in element.attrib:
+        for rule in element.attrib["style"].split(";"):
+                key, rule_value = rule.split(":", 1)
+                style[key] = rule_value
+    for kw in ["stroke", "fill"]: # TODO: there's more
+        if kw in element.attrib:
+            parent_style[kw] = element.attrib[kw]    
+    return style
+
+
+def parse_path(path: Element) -> list[list[Point]]:
+    return SvgPathParser(path.attrib["d"])()
+
+
+def parse_polyline(polyline: Element) -> list[Point]:
+    coords = list(map(float, re.split("[ ,]", polyline.attrib["points"])))
+    return [Point(x, y) for x, y in zip(coords[::2], coords[1::2])]
+
+
+@dataclass
+class Line:
+    points: list[Point]
+    style: dict | None = None
+
+    def to_element(self) -> Element:
+        d = f"M {self.points[0].x} {self.points[0].y} "
+        i = 1
+        while i < len(self.points):
+            if self.points[i].control:
+                d += f"C {self.points[i].x} {self.points[i].y} {self.points[i + 1].x} {self.points[i + 1].y} {self.points[i + 2].x} {self.points[i + 2].y} "
+                i += 3
+            else:
+                d += f"L {self.points[i].x} {self.points[i].y} "
+                i += 1
+        style = ";".join(f"{key}:{value}" for key, value in self.style.items())
+        return Element("path", { "d": d, "style": style })
+
+
+def parse_svg_element(parent: Element, parent_transforms: list[Callable] = [], root_style: dict | None = None) -> list[Line]:
+
+    lines: list[Line] = []
+
+    if "transform" in parent.attrib:
+        parent_transforms.append(parse_transform(parent.attrib["transform"]))
+
+    parent_style = root_style.copy() if root_style else {}
+    parent_style.update(parse_style(parent))
+    
+    for child in parent:
+
+        if child.tag == f"{SVG_NS}path" or child.tag == f"{SVG_NS}polyline":
+
+            child_style = parent_style.copy()
+            child_style.update(parse_style(child))
+
+            if child.tag == f"{SVG_NS}path":
+                child_lines = parse_path(child)
+            else:
+                child_lines = [parse_polyline(child)]
+
+            if "transform" in child.attrib:
+                child_transform = parse_transform(child.attrib["transform"])
+                for line in child_lines:
+                    for i, point in enumerate(line):
+                            line[i] = child_transform(point)
+
+            if parent_transforms:
+                for line in child_lines:
+                    for i, _ in enumerate(line):
+                        for t in reversed(parent_transforms):
+                            line[i] = t(line[i])
+
+            lines += [Line(points, child_style) for points in child_lines]
+
+        else:
+
+            child_lines = parse_svg_element(child, parent_transforms[:], parent_style)
+            lines += child_lines
+
+    return lines
+
+
+def parse_svg(path: str | Path) -> list[Line]:
+    with open(path, "r") as file:
+        svg_text = file.read()
+    root = ElementTree.fromstring(svg_text)
+    return parse_svg_element(root)
+
+
+def write_simple_svg(lines: list[Line], path: str | Path):
+    root = Element("svg", {
+        "xmlns": SVG_NS[1:-1]
+    })
+    for line in lines:
+        root.append(line.to_element())
+    svg = ElementTree.tostring(root)
+    with open(path, "wb") as file:
+        file.write(svg)
+
+simple_svg = parse_svg("sample2.svg")
+write_simple_svg(simple_svg, "simple2.svg")
