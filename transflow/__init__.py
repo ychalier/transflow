@@ -264,7 +264,7 @@ def main():
 
     # Geometry Args
     group = parser.add_argument_group("geometry options") # TODO: description
-    group.add_argument("-g", "--geometry", action=AppendGeometry, nargs="+", metavar=("source",), type=str) # TODO: help
+    group.add_argument("-g", "--geometry", action=AppendGeometry, nargs="+", metavar="source", type=str) # TODO: help
 
     # Compositor Args
     group = parser.add_argument_group("compositor options")

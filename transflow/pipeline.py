@@ -233,6 +233,7 @@ class Pipeline:
     @property
     def has_output(self) -> bool:
         return bool(self.config.pixmap_sources)\
+            or bool(self.config.geometry_sources)\
             or self.config.view_flow\
             or self.config.view_flow_magnitude
 
@@ -451,7 +452,7 @@ class Pipeline:
             self.logger.debug("Flow and pixmap dimension do not match. Setting scaling factors to %dx%d", self.fs_width_factor, self.fs_height_factor)
     
     def _setup_geometry_sources(self):
-        for i, config in enumerate(self.config.geometry_sources):
+        for config in self.config.geometry_sources:
             self.geometry_sources.append(GeometrySource.from_args(config.path))
 
     def _setup_compositor(self):
@@ -543,7 +544,8 @@ class Pipeline:
         return flow
 
     def _update_geometries(self, flow: Flow):
-        pass # TODO: implement
+        for source in self.geometry_sources:
+            source.update(flow)
 
     def _update_output(self, flow: Flow) -> bool:
         assert self.compositor is not None
@@ -555,6 +557,8 @@ class Pipeline:
             out_frame = render1d(mag, self.config.render_scale, self.config.render_colors, self.config.render_binary)
         elif self.pixmap_queues:
             out_frame = self.compositor.render()
+        elif self.geometry_sources:
+            out_frame = self.geometry_sources[0].render() # TODO: properyly initialize output size
         if out_frame is not None:
             for oq in self.output_queues:
                 oq.put(out_frame, timeout=1)
