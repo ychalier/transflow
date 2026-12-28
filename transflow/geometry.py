@@ -287,7 +287,7 @@ class GeometrySource:
         with open(path, "wb") as file:
             file.write(svg)
     
-    def write_image(self, path: str | Path, dpi: int = 90):
+    def write_image(self, path: str | Path, dpi: float = 96):
         _, svg_name = mkstemp(suffix=".svg")
         svg_path = Path(svg_name)
         inkscape = "inkscape" # TODO: use env var?
@@ -304,16 +304,19 @@ class GeometrySource:
         finally:
             svg_path.unlink()
     
-    def render(self, dpi: int = 300) -> Rgb:
+    def render(self, target_width: int , target_height: int) -> Rgb:
         import numpy, PIL.Image
         _, png_name = mkstemp(suffix=".png")
         png_path = Path(png_name)
         try:
+            source_width, source_height = self.box[2:]
+            dpi_base = 96 # NOTE: seems to be SVG standard (1px -> 1px)
+            dpi = max(target_width / source_width, target_height / source_height) * dpi_base
             self.write_image(png_path, dpi=dpi)
             image = PIL.Image.open(png_path)
             array = numpy.array(image)
             image.close()
-            return array
+            return array[:,:,:3] # TODO: resize if necessary?
         finally:
             png_path.unlink()
 
@@ -334,24 +337,29 @@ class GeometrySource:
         width, height = self.box[2:]
         for line in self.lines:
             for point in line.points:
-                dy, dx = flow_at(flow, point.x / width, point.y / height)
-                point.x += dx * width
-                point.y += dy * height
+                dx, dy = flow_at(flow, point.x / width, point.y / height)
+                point.x -= dx * width
+                point.y -= dy * height
 
 
 def flow_at(flow: Flow, x: float, y: float) -> tuple[float, float]:
-    # TODO: fix out of bounds points
     flow_height, flow_width, _ = flow.shape
-    jleft = int(x * flow_width)
-    jright = min(jleft + 1, flow_width - 1)
-    jalpha = (x * flow_width) % 1
-    itop = int(y * flow_height)
-    ibottom = min(itop + 1, flow_height - 1)
-    ialpha = (y * flow_height) % 1
-    d = flow[itop, jleft] * (1 - ialpha) * (1 - jalpha)\
-     + flow[itop, jright] * (1 - ialpha) * jalpha\
-     + flow[ibottom, jleft] * ialpha * (1 - jalpha)\
-     + flow[ibottom, jright] * ialpha * jalpha
-    d[0] /= flow_height
-    d[1] /= flow_width
-    return d
+
+    i = min(1, max(0, y)) * (flow_height - 2)
+    j = min(1, max(0, x)) * (flow_width - 2)
+
+    jleft = int(j)
+    jright = jleft + 1
+    jalpha = j % 1
+
+    itop = int(i)
+    ibottom = itop + 1
+    ialpha = i % 1
+
+    d = \
+       flow[itop,    jleft]  * (1 - ialpha) * (1 - jalpha) \
+     + flow[itop,    jright] * (1 - ialpha) * jalpha       \
+     + flow[ibottom, jleft]  * ialpha       * (1 - jalpha) \
+     + flow[ibottom, jright] * ialpha       * jalpha
+
+    return d / (flow_width, flow_height)

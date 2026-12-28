@@ -558,7 +558,8 @@ class Pipeline:
         elif self.pixmap_queues:
             out_frame = self.compositor.render()
         elif self.geometry_sources:
-            out_frame = self.geometry_sources[0].render() # TODO: properyly initialize output size
+            assert self.fs_width is not None and self.fs_height is not None
+            out_frame = self.geometry_sources[0].render(self.fs_width, self.fs_height)
         if out_frame is not None:
             for oq in self.output_queues:
                 oq.put(out_frame, timeout=1)
