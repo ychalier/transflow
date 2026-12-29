@@ -1,6 +1,7 @@
 import re
 import math
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Literal
@@ -320,6 +321,9 @@ class GeometrySource:
                     ys.append(point.y)
             box = min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
         self.box = box
+        self.box = (self.box[0], self.box[1], math.ceil(self.box[2]), math.ceil(self.box[3]))
+        if self.box[2] % 2 != 0 or self.box[3] % 2 != 0:
+            raise ValueError(f"Geometry size {self.box[2:]} is not divisible by 2")
 
     def write_svg(self, path: str | Path):
         root = Element("svg", {
@@ -354,10 +358,15 @@ class GeometrySource:
         png_path = Path(png_name)
         try:
             self.write_image(png_path, dpi=dpi, background=background)
-            image = PIL.Image.open(png_path)
-            array = numpy.array(image)
-            image.close()
-            return array[:,:,:3]
+            for _ in range(3):
+                try:
+                    image = PIL.Image.open(png_path)
+                    array = numpy.array(image)
+                    image.close()
+                    return array[:,:,:3]
+                except PIL.UnidentifiedImageError:
+                    time.sleep(0.1)
+            raise RuntimeError("An error occurred while rendering geometry")
         finally:
             png_path.unlink()
 
@@ -372,6 +381,12 @@ class GeometrySource:
             left, top, width, height = tuple(map(float, viewbox.split(" ")))
             box = left, top, width, height
         lines = parse_svg_element(svg)
+        if box is not None:
+            for line in lines:
+                for point in line.points:
+                    point.x -= box[0]
+                    point.y -= box[1]
+            box = 0, 0, box[2], box[3]
         return cls(lines, box)
 
     def update(self, flow: Flow):

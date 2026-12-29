@@ -483,8 +483,8 @@ class Pipeline:
             out_width = int(self.fs_width * self.fs_width_factor)
             out_height = int(self.fs_height * self.fs_height_factor)
         else:
-            out_width = int(self.geometry_source.box[2])
-            out_height = int(self.geometry_source.box[3])
+            out_width = self.geometry_source.box[2]
+            out_height = self.geometry_source.box[3]
         vout_args = (
             out_width,
             out_height,
