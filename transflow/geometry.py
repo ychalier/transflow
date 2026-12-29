@@ -1,8 +1,9 @@
 import re
+import math
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Literal
 from xml.etree import ElementTree
 from xml.etree.ElementTree import Element
 from tempfile import mkstemp
@@ -80,6 +81,17 @@ class Point:
 
     def distance(self, other: "Point") -> float:
         return ((self.x - other.x) ** 2 + (self.y - other.y) ** 2) ** .5
+    
+    def scale(self, sx: float, sy: float):
+        return Point(self.x * sx, self.y * sy, self.control)
+    
+    def rotate(self, theta: float):
+        cos = math.cos(theta)
+        sin = math.sin(theta)
+        return Point(self.x * cos - self.y * sin, self.x * sin + self.y * cos, self.control)
+    
+    def skew(self, ax: float, ay: float):
+        return Point(self.x + self.y * math.tan(ax), self.x * math.tan(ay) + self.y, self.control)
 
 
 class SvgPathParser:
@@ -153,6 +165,8 @@ class SvgPathParser:
                     if line:
                         lines.append(line[:])
                         line = []
+                case "":
+                    pass
                 case _:
                     raise NotImplementedError(cmd)
         if line:
@@ -162,18 +176,45 @@ class SvgPathParser:
 
 def parse_transform(value: str) -> Callable[[Point], Point]:
 
-    m = re.match(r"^translate\(([\d\.\-,e]+)\)$", value)
+    # See
+    # https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Attribute/transform#transform_functions
+
+    m = re.match(r"^matrix\(([\d\.\-, e]+)\)$", value)
     if m is not None:
-        tx, ty = tuple(map(float, m.group(1).split(",")))
+        a, b, c, d, e, f = tuple(map(float, re.split(r"[ ,]", m.group(1))))
+        return lambda vec: Point(a * vec.x + c * vec.y + e, b * vec.x + d * vec.y + f, False)
+    
+    m = re.match(r"^translate\((\-?\d*\.?\d*)(?:[ ,]+(\-?\d*\.?\d*))?\)$", value)
+    if m is not None:
+        tx = float(m.group(1))
+        ty = 0 if m.group(2) is None else float(m.group(2))
         offset = Point(tx, ty, False)
         return lambda vec: vec + offset
-
-    m = re.match(r"^matrix\(([\d\.\-,e]+)\)$", value)
+    
+    m = re.match(r"^scale\((\-?\d*\.?\d*)(?:[ ,]+(\-?\d*\.?\d*))?\)$", value)
     if m is not None:
-        a, b, c, d, e, f = tuple(map(float, m.group(1).split(",")))
-        return lambda vec: Point(a * vec.x + c * vec.y + e, b * vec.x + d * vec.y + f, False)
-
-    # TODO: handle scale or rotate?
+        sx = float(m.group(1))
+        sy = sx if m.group(2) is None else float(m.group(2))
+        offset = Point(sx, sy, False)
+        return lambda vec: vec.scale(sx, sy)
+    
+    m = re.match(r"^rotate\((\-?\d*\.?\d*)(?:[ ,]+(\-?\d*\.?\d*)[, ]+(\-?\d*\.?\d*))?\)$", value)
+    if m is not None:
+        alpha = float(m.group(1))
+        cx: float | Literal[0] = 0 if m.group(2) is None else float(m.group(2))
+        cy = 0 if m.group(3) is None else float(m.group(3))
+        c = Point(cx, cy, False)
+        return lambda vec: (vec - c).rotate(alpha * math.pi / 180.0) + c
+    
+    m = re.match(r"^skewX\((\-?\d*\.?\d*)\)$", value)
+    if m is not None:
+        ax = float(m.group(1))
+        return lambda vec: vec.skew(ax * math.pi / 180.0, 0)
+    
+    m = re.match(r"^skewY\((\-?\d*\.?\d*)\)$", value)
+    if m is not None:
+        ay = float(m.group(1))
+        return lambda vec: vec.skew(0, ay * math.pi / 180.0)
 
     raise ValueError(f"Could not parse transform from '{value}'")
 
@@ -184,7 +225,10 @@ def parse_style(element: Element) -> dict:
         for rule in element.attrib["style"].split(";"):
                 key, rule_value = rule.split(":", 1)
                 style[key] = rule_value
-    for kw in ["stroke", "fill"]: # TODO: there's more
+    # https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Attribute#presentation_attributes
+    for kw in ["fill", "fill-opacity", "fill-rule", "filter", "opacity", "stroke",
+        "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin",
+        "stroke-miterlimit", "stroke-opacity", "stroke-width"]:
         if kw in element.attrib:
             style[kw] = element.attrib[kw]
     return style
