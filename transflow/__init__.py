@@ -49,18 +49,6 @@ def main():
             if not elements:
                 parser.error(f"{option_string} must follow an -p/--pixmap")
             elements[-1][self.dest] = values
-    
-    class AppendGeometry(argparse.Action):
-
-        def __call__(self, parser, namespace, values, option_string=None):
-            assert isinstance(values, list)
-            elements = getattr(namespace, "geometry_sources", None)
-            if elements is None:
-                elements = []
-                setattr(namespace, "geometry_sources", elements)
-            if not values:
-                parser.error("too few arguments for -g, --geometry")
-            elements.append({"path": values[0]})
 
     class AppendLayer(argparse.Action):
 
@@ -264,7 +252,7 @@ def main():
 
     # Geometry Args
     group = parser.add_argument_group("geometry options") # TODO: description
-    group.add_argument("-g", "--geometry", action=AppendGeometry, nargs="+", metavar="source", type=str) # TODO: help
+    group.add_argument("-g", "--geometry", metavar="path", type=str) # TODO: help
 
     # Compositor Args
     group = parser.add_argument_group("compositor options")
@@ -446,10 +434,7 @@ def main():
                 for d in getattr(args, "pixmap_sources", [])
             ],
             # Geometry Args
-            geometry_sources=[
-                GeometrySourceConfig(d["path"])
-                for d in getattr(args, "geometry_sources", [])
-            ],
+            geometry_source=GeometrySourceConfig(args.geometry) if args.geometry else None,
             # Compositor Args
             layers=[
                 LayerConfig(

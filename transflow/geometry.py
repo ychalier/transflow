@@ -11,6 +11,7 @@ from tempfile import mkstemp
 from .types import Flow, Rgb
 
 SVG_NS = "{http://www.w3.org/2000/svg}"
+INKSCAPE = "inkscape"
 
 
 class Point:
@@ -331,15 +332,14 @@ class GeometrySource:
         with open(path, "wb") as file:
             file.write(svg)
     
-    def write_image(self, path: str | Path, dpi: float = 96):
+    def write_image(self, path: str | Path, dpi: float = 96, background: str = "ffffff"):
         _, svg_name = mkstemp(suffix=".svg")
         svg_path = Path(svg_name)
-        inkscape = "inkscape" # TODO: use env var?
         try:
             self.write_svg(svg_path)
             subprocess.run([
-                inkscape,
-                "--export-background=ffffff", # TODO: make it optional?
+                INKSCAPE,
+                f"--export-background={background}",
                 f"--export-type={Path(path).suffix.lower()[1:]}",
                 f"--export-dpi={dpi}",
                 f"--export-filename={path}",
@@ -348,19 +348,16 @@ class GeometrySource:
         finally:
             svg_path.unlink()
     
-    def render(self, target_width: int , target_height: int) -> Rgb:
+    def render(self, dpi: float = 96, background: str = "ffffff") -> Rgb:
         import numpy, PIL.Image
         _, png_name = mkstemp(suffix=".png")
         png_path = Path(png_name)
         try:
-            source_width, source_height = self.box[2:]
-            dpi_base = 96 # NOTE: seems to be SVG standard (1px -> 1px)
-            dpi = max(target_width / source_width, target_height / source_height) * dpi_base
-            self.write_image(png_path, dpi=dpi)
+            self.write_image(png_path, dpi=dpi, background=background)
             image = PIL.Image.open(png_path)
             array = numpy.array(image)
             image.close()
-            return array[:,:,:3] # TODO: resize if necessary?
+            return array[:,:,:3]
         finally:
             png_path.unlink()
 

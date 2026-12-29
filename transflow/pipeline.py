@@ -208,7 +208,7 @@ class Pipeline:
         self.flow_source: FlowSource.Builder | None = None
         self.pixmap_processes: list[SourceProcess] = []
         self.output_processes: list[OutputProcess] = []
-        self.geometry_sources: list[GeometrySource] = []
+        self.geometry_source: GeometrySource | None = None
         self.extra_flow_sources: list[FlowSource.Builder] = []
         self.extra_flow_queues: list[multiprocessing.Queue] = []
         self.extra_flow_processes: list[SourceProcess] = []
@@ -233,7 +233,7 @@ class Pipeline:
     @property
     def has_output(self) -> bool:
         return bool(self.config.pixmap_sources)\
-            or bool(self.config.geometry_sources)\
+            or self.config.geometry_source is not None\
             or self.config.view_flow\
             or self.config.view_flow_magnitude
 
@@ -451,9 +451,9 @@ class Pipeline:
             self.fs_height_factor = bs_height // self.fs_height
             self.logger.debug("Flow and pixmap dimension do not match. Setting scaling factors to %dx%d", self.fs_width_factor, self.fs_height_factor)
     
-    def _setup_geometry_sources(self):
-        for config in self.config.geometry_sources:
-            self.geometry_sources.append(GeometrySource.from_args(config.path))
+    def _setup_geometry_source(self):
+        if self.config.geometry_source is not None:
+            self.geometry_source = GeometrySource.from_args(self.config.geometry_source.path)
 
     def _setup_compositor(self):
         assert self.fs_width is not None and self.fs_height is not None
@@ -479,9 +479,15 @@ class Pipeline:
         out_framerate = self.bs_framerate if self.bs_framerate is not None else self.fs_framerate
         if out_framerate is not None:
             out_framerate *= self.config.interpolation_steps
+        if self.geometry_source is None:
+            out_width = int(self.fs_width * self.fs_width_factor)
+            out_height = int(self.fs_height * self.fs_height_factor)
+        else:
+            out_width = int(self.geometry_source.box[2])
+            out_height = int(self.geometry_source.box[3])
         vout_args = (
-            int(self.fs_width * self.fs_width_factor),
-            int(self.fs_height * self.fs_height_factor),
+            out_width,
+            out_height,
             out_framerate,
             self.config.vcodec,
             self.execute,
@@ -543,23 +549,22 @@ class Pipeline:
             self.flow_output.write_array(numpy.round(flow).astype(int) if self.round_flow else flow)
         return flow
 
-    def _update_geometries(self, flow: Flow):
-        for source in self.geometry_sources:
-            source.update(flow)
+    def _update_geometry_source(self, flow: Flow):
+        if self.geometry_source is not None:
+            self.geometry_source.update(flow)
 
     def _update_output(self, flow: Flow) -> bool:
         assert self.compositor is not None
         out_frame = None
-        if self.config.view_flow:
+        if self.geometry_source is not None:
+            out_frame = self.geometry_source.render()
+        elif self.config.view_flow:
             out_frame = render2d(flow, self.config.render_scale, self.config.render_colors)
         elif self.config.view_flow_magnitude:
             mag = numpy.sqrt(numpy.sum(numpy.power(flow, 2), axis=2))
             out_frame = render1d(mag, self.config.render_scale, self.config.render_colors, self.config.render_binary)
         elif self.pixmap_queues:
             out_frame = self.compositor.render()
-        elif self.geometry_sources:
-            assert self.fs_width is not None and self.fs_height is not None
-            out_frame = self.geometry_sources[0].render(self.fs_width, self.fs_height)
         if out_frame is not None:
             for oq in self.output_queues:
                 oq.put(out_frame, timeout=1)
@@ -578,7 +583,7 @@ class Pipeline:
         self._setup_flow_export()
         self._setup_pixmap_sources()
         self._wait_for_pixmap_sources()
-        self._setup_geometry_sources()
+        self._setup_geometry_source()
         self.metadata_queue.close()
         self.logger.debug("Closed metadata queue")
         self._setup_compositor()
@@ -608,7 +613,7 @@ class Pipeline:
                 if flow is None:
                     break
                 self.compositor.update(flow)
-                self._update_geometries(flow)
+                self._update_geometry_source(flow)
                 if not self._update_output(flow):
                     break
                 self.cursor += 1

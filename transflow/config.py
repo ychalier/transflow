@@ -190,7 +190,7 @@ class Config:
             lock_mode: str | int | LockMode | None = None,
             interpolation_steps: int = 1,
             pixmap_sources: list[PixmapSourceConfig] = [],
-            geometry_sources: list[GeometrySourceConfig] = [],
+            geometry_source: GeometrySourceConfig | None = None,
             layers: list[LayerConfig] = [],
             compositor_background: str | None = None,
             output_path: str | list[str] | None = None,
@@ -236,7 +236,7 @@ class Config:
         self.pixmap_sources = pixmap_sources
 
         # Geometry Args
-        self.geometry_sources = geometry_sources
+        self.geometry_source = geometry_source
 
         # Compositor Args
         self.layers = layers
@@ -294,7 +294,7 @@ class Config:
             lock_mode=d.get("lock_mode", LockMode.STAY),
             interpolation_steps=d.get("interpolation_steps", 1),
             pixmap_sources=[PixmapSourceConfig.fromdict(dd) for dd in d.get("pixmap_sources", [])],
-            geometry_sources=[GeometrySourceConfig.fromdict(dd) for dd in d.get("geometry_sources", [])],
+            geometry_source=GeometrySourceConfig.fromdict(d["geometry_source"]) if d.get("geometry_source") is not None else None,
             layers=[LayerConfig.fromdict(dd) for dd in d.get("layers", [])],
             compositor_background=d.get("compositor_background", "#ffffff"),
             output_path=d.get("output_path", None),
@@ -326,7 +326,7 @@ class Config:
             "lock_mode": self.lock_mode.value,
             "interpolation_steps": self.interpolation_steps,
             "pixmap_sources": [x.todict() for x in self.pixmap_sources],
-            "geometry_sources": [x.todict() for x in self.geometry_sources],
+            "geometry_source": self.geometry_source.todict() if self.geometry_source else None,
             "layers": [x.todict() for x in self.layers],
             "compositor_background": self.compositor_background,
             "output_path": self.output_path,
