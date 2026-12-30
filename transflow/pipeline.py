@@ -453,7 +453,7 @@ class Pipeline:
     
     def _setup_geometry_source(self):
         if self.config.geometry_source is not None:
-            self.geometry_source = GeometrySource.from_args(self.config.geometry_source.path)
+            self.geometry_source = GeometrySource.from_config(self.config.geometry_source)
 
     def _setup_compositor(self):
         assert self.fs_width is not None and self.fs_height is not None
@@ -483,8 +483,8 @@ class Pipeline:
             out_width = int(self.fs_width * self.fs_width_factor)
             out_height = int(self.fs_height * self.fs_height_factor)
         else:
-            out_width = self.geometry_source.box[2]
-            out_height = self.geometry_source.box[3]
+            out_width = int(self.geometry_source.box[2])
+            out_height = int(self.geometry_source.box[3])
         vout_args = (
             out_width,
             out_height,

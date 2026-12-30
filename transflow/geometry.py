@@ -4,11 +4,15 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from transflow.config import GeometrySourceConfig
 from typing import Callable, Literal
 from xml.etree import ElementTree
 from xml.etree.ElementTree import Element
 from tempfile import mkstemp
 
+import numpy as np
+
+from .config import GeometrySourceConfig
 from .types import Flow, Rgb
 
 SVG_NS = "{http://www.w3.org/2000/svg}"
@@ -83,15 +87,15 @@ class Point:
 
     def distance(self, other: "Point") -> float:
         return ((self.x - other.x) ** 2 + (self.y - other.y) ** 2) ** .5
-    
+
     def scale(self, sx: float, sy: float):
         return Point(self.x * sx, self.y * sy, self.control)
-    
+
     def rotate(self, theta: float):
         cos = math.cos(theta)
         sin = math.sin(theta)
         return Point(self.x * cos - self.y * sin, self.x * sin + self.y * cos, self.control)
-    
+
     def skew(self, ax: float, ay: float):
         return Point(self.x + self.y * math.tan(ax), self.x * math.tan(ay) + self.y, self.control)
 
@@ -185,21 +189,21 @@ def parse_transform(value: str) -> Callable[[Point], Point]:
     if m is not None:
         a, b, c, d, e, f = tuple(map(float, re.split(r"[ ,]", m.group(1))))
         return lambda vec: Point(a * vec.x + c * vec.y + e, b * vec.x + d * vec.y + f, False)
-    
+
     m = re.match(r"^translate\((\-?\d*\.?\d*)(?:[ ,]+(\-?\d*\.?\d*))?\)$", value)
     if m is not None:
         tx = float(m.group(1))
         ty = 0 if m.group(2) is None else float(m.group(2))
         offset = Point(tx, ty, False)
         return lambda vec: vec + offset
-    
+
     m = re.match(r"^scale\((\-?\d*\.?\d*)(?:[ ,]+(\-?\d*\.?\d*))?\)$", value)
     if m is not None:
         sx = float(m.group(1))
         sy = sx if m.group(2) is None else float(m.group(2))
         offset = Point(sx, sy, False)
         return lambda vec: vec.scale(sx, sy)
-    
+
     m = re.match(r"^rotate\((\-?\d*\.?\d*)(?:[ ,]+(\-?\d*\.?\d*)[, ]+(\-?\d*\.?\d*))?\)$", value)
     if m is not None:
         alpha = float(m.group(1))
@@ -207,12 +211,12 @@ def parse_transform(value: str) -> Callable[[Point], Point]:
         cy = 0 if m.group(3) is None else float(m.group(3))
         c = Point(cx, cy, False)
         return lambda vec: (vec - c).rotate(alpha * math.pi / 180.0) + c
-    
+
     m = re.match(r"^skewX\((\-?\d*\.?\d*)\)$", value)
     if m is not None:
         ax = float(m.group(1))
         return lambda vec: vec.skew(ax * math.pi / 180.0, 0)
-    
+
     m = re.match(r"^skewY\((\-?\d*\.?\d*)\)$", value)
     if m is not None:
         ay = float(m.group(1))
@@ -310,8 +314,16 @@ def parse_svg_element(parent: Element, parent_transforms: list[Callable] = [], r
 
 class GeometrySource:
 
-    def __init__(self, lines: list[Line], box: tuple[float, float, float, float] | None = None):
-        self.lines = lines
+    def __init__(
+        self,
+        lines: list[Line],
+        config: GeometrySourceConfig,
+        box: tuple[float, float, float, float] | None = None,
+    ):
+
+        self.lines: list[Line] = lines
+        self.config: GeometrySourceConfig = config
+
         if box is None:
             xs = []
             ys = []
@@ -321,21 +333,40 @@ class GeometrySource:
                     ys.append(point.y)
             box = min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
         self.box = box
-        self.box = (self.box[0], self.box[1], math.ceil(self.box[2]), math.ceil(self.box[3]))
+        self.box = (self.box[0], self.box[1], round(self.box[2]), round(self.box[3]))
         if self.box[2] % 2 != 0 or self.box[3] % 2 != 0:
             raise ValueError(f"Geometry size {self.box[2:]} is not divisible by 2")
+
+        self.pos = np.zeros((sum(len(line.points) for line in lines), 2), dtype=float)
+        i = 0
+        edges = []
+        for line in lines:
+            for j, point in enumerate(line.points):
+                self.pos[i] = [point.x, point.y]
+                if j < len(line.points) - 1:
+                    edges.append((i, i + 1))
+                i += 1
+        self.vel = np.zeros_like(self.pos)
+        self.edges = np.array(edges, dtype=int)
+        self.rest_lengths = np.linalg.norm(self.pos[self.edges[:, 1]] - self.pos[self.edges[:, 0]], axis=1)
+        self.anchors = {}
 
     def write_svg(self, path: str | Path):
         root = Element("svg", {
             "xmlns": SVG_NS[1:-1],
             "viewBox": f"{self.box[0]} {self.box[1]} {self.box[2]} {self.box[3]}"
         })
+        i = 0
         for line in self.lines:
+            for point in line.points:
+                point.x = self.pos[i, 0]
+                point.y = self.pos[i, 1]
+                i += 1
             root.append(line.to_element())
         svg = ElementTree.tostring(root)
         with open(path, "wb") as file:
             file.write(svg)
-    
+
     def write_image(self, path: str | Path, dpi: float = 96, background: str = "ffffff"):
         _, svg_name = mkstemp(suffix=".svg")
         svg_path = Path(svg_name)
@@ -351,9 +382,9 @@ class GeometrySource:
             ])
         finally:
             svg_path.unlink()
-    
+
     def render(self, dpi: float = 96, background: str = "ffffff") -> Rgb:
-        import numpy, PIL.Image
+        import PIL.Image
         _, png_name = mkstemp(suffix=".png")
         png_path = Path(png_name)
         try:
@@ -361,7 +392,7 @@ class GeometrySource:
             for _ in range(3):
                 try:
                     image = PIL.Image.open(png_path)
-                    array = numpy.array(image)
+                    array = np.array(image)
                     image.close()
                     return array[:,:,:3]
                 except PIL.UnidentifiedImageError:
@@ -371,8 +402,8 @@ class GeometrySource:
             png_path.unlink()
 
     @classmethod
-    def from_args(cls, path: str):
-        with open(path, "r") as file:
+    def from_config(cls, config: GeometrySourceConfig):
+        with open(config.path, "r") as file:
             text = file.read()
         svg = ElementTree.fromstring(text)
         box = None
@@ -387,15 +418,55 @@ class GeometrySource:
                     point.x -= box[0]
                     point.y -= box[1]
             box = 0, 0, box[2], box[3]
-        return cls(lines, box)
+        return cls(lines, config, box)
 
     def update(self, flow: Flow):
+
+        p = self.pos
+        v = self.vel
+
+        field_velocity = np.zeros_like(p)
         width, height = self.box[2:]
-        for line in self.lines:
-            for point in line.points:
-                dx, dy = flow_at(flow, point.x / width, point.y / height)
-                point.x -= dx * width
-                point.y -= dy * height
+        for k in range(p.shape[0]):
+            field_velocity[k] = flow_at(flow, p[k, 0] / width, p[k, 1] / height)
+        field_velocity[:, 0] *= -width
+        field_velocity[:, 1] *= -height
+
+        if self.config.spring:
+
+            i = self.edges[:, 0]
+            j = self.edges[:, 1]
+
+            dt = 1 / self.config.subsamples
+
+            for _ in range(self.config.subsamples):
+
+                delta = p[j] - p[i]
+                lengths = np.linalg.norm(delta, axis=1)
+                lengths_safe = np.maximum(lengths, 1e-8)
+                directions = delta / lengths_safe[:, None]
+                stretch = lengths - self.rest_lengths
+
+                relative_velocity = v[j] - v[i]
+                relative_speed = np.sum(relative_velocity * directions, axis=1)
+
+                magnitude = self.config.stiffness * stretch + self.config.spring_damping * relative_speed
+                forces = magnitude[:, None] * directions
+                acceleration = np.zeros_like(p)
+                np.add.at(acceleration, i, forces)
+                np.add.at(acceleration, j, -forces)
+
+                v += self.config.flow_strength * (field_velocity - v) * dt
+                v += acceleration * dt
+                v *= np.exp(-self.config.air_damping * dt)
+                p += v * dt
+
+                for index, position in self.anchors.items():
+                    p[index] = position
+                    v[index] = 0
+
+        else:
+            p += field_velocity
 
 
 def flow_at(flow: Flow, x: float, y: float) -> tuple[float, float]:

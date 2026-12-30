@@ -253,6 +253,12 @@ def main():
     # Geometry Args
     group = parser.add_argument_group("geometry options") # TODO: description
     group.add_argument("-g", "--geometry", metavar="path", type=str) # TODO: help
+    group.add_argument("--spring", action="store_true") # TODO: help
+    group.add_argument("--stiffness", type=float, default=30.0) # TODO: help
+    group.add_argument("--spring-damping", type=float, default=2.0) # TODO: help
+    group.add_argument("--air-damping", type=float, default=0.5) # TODO: help
+    group.add_argument("--flow-strength", type=float, default=1.0) # TODO: help
+    group.add_argument("--subsamples", type=int, default=10) # TODO: help
 
     # Compositor Args
     group = parser.add_argument_group("compositor options")
@@ -434,7 +440,15 @@ def main():
                 for d in getattr(args, "pixmap_sources", [])
             ],
             # Geometry Args
-            geometry_source=GeometrySourceConfig(args.geometry) if args.geometry else None,
+            geometry_source=GeometrySourceConfig(
+                path=args.geometry,
+                spring=args.spring,
+                stiffness=args.stiffness,
+                spring_damping=args.spring_damping,
+                air_damping=args.air_damping,
+                flow_strength=args.flow_strength,
+                subsamples=args.subsamples,
+            ) if args.geometry else None,
             # Compositor Args
             layers=[
                 LayerConfig(

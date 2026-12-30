@@ -48,15 +48,46 @@ class PixmapSourceConfig:
 
 class GeometrySourceConfig:
 
-    def __init__(self, path: str):
+    def __init__(self,
+        path: str,
+        spring: bool = False,
+        stiffness: float = 30.0,
+        spring_damping: float = 2.0,
+        air_damping: float = 0.5,
+        flow_strength: float = 1.0,
+        subsamples: int = 10
+    ):
+
         self.path: str = path
+        self.spring: bool = spring
+        self.stiffness: float = stiffness
+        self.spring_damping: float = spring_damping
+        self.air_damping: float  =air_damping
+        self.flow_strength: float = flow_strength
+        self.subsamples: int = subsamples
     
     @classmethod
     def fromdict(cls, d: dict):
-        return cls(d["path"])
+        return cls(
+            d["path"],
+            spring=d.get("spring", False),
+            stiffness=d.get("stiffness", 30.0),
+            spring_damping=d.get("spring_damping", 2.0),
+            air_damping=d.get("air_damping", 0.5),
+            flow_strength=d.get("flow_strength", 1.0),
+            subsamples=d.get("subsamples", 10),
+        )
     
     def todict(self) -> dict:
-        return { "path": self.path }
+        return {
+            "path": self.path,
+            "spring": self.spring,
+            "stiffness": self.stiffness,
+            "spring_damping": self.spring_damping,
+            "air_damping": self.air_damping,
+            "flow_strength": self.flow_strength,
+            "subsamples": self.subsamples,
+        }
 
 
 def parse_bool_arg(arg: bool | str | None, default: bool) -> bool:
