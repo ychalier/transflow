@@ -259,6 +259,7 @@ def main():
     group.add_argument("--air-damping", type=float, default=0.5) # TODO: help
     group.add_argument("--flow-strength", type=float, default=1.0) # TODO: help
     group.add_argument("--subsamples", type=int, default=10) # TODO: help
+    group.add_argument("--snap", type=float, default=None) # TODO: help
 
     # Compositor Args
     group = parser.add_argument_group("compositor options")
@@ -448,6 +449,7 @@ def main():
                 air_damping=args.air_damping,
                 flow_strength=args.flow_strength,
                 subsamples=args.subsamples,
+                snap=args.snap,
             ) if args.geometry else None,
             # Compositor Args
             layers=[

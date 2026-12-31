@@ -268,9 +268,23 @@ class Line:
         return Element("path", { "d": d, "style": style })
 
 
-def parse_svg_element(parent: Element, parent_transforms: list[Callable] = [], root_style: dict | None = None) -> list[Line]:
+@dataclass
+class Rect:
+    anchor: Point
+    width: float
+    height: float
+
+    def contains(self, point: Point) -> bool:
+        return point.x >= self.anchor.x\
+            and point.y >= self.anchor.y\
+            and point.x <= self.anchor.x + self.width\
+            and point.y <= self.anchor.y + self.height
+
+
+def parse_svg_element(parent: Element, parent_transforms: list[Callable] = [], root_style: dict | None = None) -> tuple[list[Line], list[Rect]]:
 
     lines: list[Line] = []
+    rects: list[Rect] = []
 
     if "transform" in parent.attrib:
         parent_transforms.append(parse_transform(parent.attrib["transform"]))
@@ -279,6 +293,8 @@ def parse_svg_element(parent: Element, parent_transforms: list[Callable] = [], r
     parent_style.update(parse_style(parent))
 
     for child in parent:
+
+        child_transform = parse_transform(child.attrib["transform"]) if "transform" in child.attrib else None
 
         if child.tag == f"{SVG_NS}path" or child.tag == f"{SVG_NS}polyline":
 
@@ -290,8 +306,7 @@ def parse_svg_element(parent: Element, parent_transforms: list[Callable] = [], r
             else:
                 child_lines = [parse_polyline(child)]
 
-            if "transform" in child.attrib:
-                child_transform = parse_transform(child.attrib["transform"])
+            if child_transform is not None:
                 for line in child_lines:
                     for i, point in enumerate(line):
                             line[i] = child_transform(point)
@@ -304,12 +319,29 @@ def parse_svg_element(parent: Element, parent_transforms: list[Callable] = [], r
 
             lines += [Line(points, child_style) for points in child_lines]
 
-        else:
+        elif child.tag == f"{SVG_NS}rect":
 
-            child_lines = parse_svg_element(child, parent_transforms[:], parent_style)
+            a = Point(float(child.attrib["x"]), float(child.attrib["y"]), False)
+            b = a + Point(float(child.attrib["width"]), float(child.attrib["height"]), False)
+
+            if child_transform is not None:
+                a = child_transform(a)
+                b = child_transform(b)
+
+            if parent_transforms:
+                for t in reversed(parent_transforms):
+                    a = t(a)
+                    b = t(b)
+
+            rects.append(Rect(Point(min(a.x, b.x), min(a.y, b.y), False), abs(a.x - b.x), abs(a.y - b.y)))
+
+        elif child.tag == f"{SVG_NS}g":
+
+            child_lines, child_rects = parse_svg_element(child, parent_transforms[:], parent_style)
             lines += child_lines
+            rects += child_rects
 
-    return lines
+    return lines, rects
 
 
 class GeometrySource:
@@ -317,11 +349,13 @@ class GeometrySource:
     def __init__(
         self,
         lines: list[Line],
+        rects: list[Rect],
         config: GeometrySourceConfig,
         box: tuple[float, float, float, float] | None = None,
     ):
 
         self.lines: list[Line] = lines
+        self.rects: list[Rect] = rects
         self.config: GeometrySourceConfig = config
 
         if box is None:
@@ -339,17 +373,29 @@ class GeometrySource:
 
         self.pos = np.zeros((sum(len(line.points) for line in lines), 2), dtype=float)
         i = 0
-        edges = []
+        edges = set()
         for line in lines:
             for j, point in enumerate(line.points):
                 self.pos[i] = [point.x, point.y]
                 if j < len(line.points) - 1:
-                    edges.append((i, i + 1))
+                    edges.add((i, i + 1))
                 i += 1
+        if self.config.snap is not None:
+            for i in range(self.pos.shape[0]):
+                for j in range(i + 1, self.pos.shape[0]):
+                    d = np.linalg.norm(self.pos[i] - self.pos[j])
+                    if d < self.config.snap and (j, i) not in edges:
+                        edges.add((i, j))
         self.vel = np.zeros_like(self.pos)
-        self.edges = np.array(edges, dtype=int)
+        self.edges = np.array(sorted(edges), dtype=int)
         self.rest_lengths = np.linalg.norm(self.pos[self.edges[:, 1]] - self.pos[self.edges[:, 0]], axis=1)
+
         self.anchors = {}
+        for i in range(self.pos.shape[0]):
+            pt = Point(self.pos[i][0], self.pos[i][1], False)
+            for rect in self.rects:
+                if rect.contains(pt):
+                    self.anchors[i] = self.pos[i].copy()
 
     def write_svg(self, path: str | Path):
         root = Element("svg", {
@@ -411,14 +457,17 @@ class GeometrySource:
         if viewbox is not None:
             left, top, width, height = tuple(map(float, viewbox.split(" ")))
             box = left, top, width, height
-        lines = parse_svg_element(svg)
+        lines, rects = parse_svg_element(svg)
         if box is not None:
             for line in lines:
                 for point in line.points:
                     point.x -= box[0]
                     point.y -= box[1]
+            for rect in rects:
+                rect.anchor.x -= box[0]
+                rect.anchor.y -= box[1]
             box = 0, 0, box[2], box[3]
-        return cls(lines, config, box)
+        return cls(lines, rects, config, box)
 
     def update(self, flow: Flow):
 

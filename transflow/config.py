@@ -55,7 +55,8 @@ class GeometrySourceConfig:
         spring_damping: float = 2.0,
         air_damping: float = 0.5,
         flow_strength: float = 1.0,
-        subsamples: int = 10
+        subsamples: int = 10,
+        snap: float | None = None,
     ):
 
         self.path: str = path
@@ -65,6 +66,7 @@ class GeometrySourceConfig:
         self.air_damping: float  =air_damping
         self.flow_strength: float = flow_strength
         self.subsamples: int = subsamples
+        self.snap = snap
     
     @classmethod
     def fromdict(cls, d: dict):
@@ -76,6 +78,7 @@ class GeometrySourceConfig:
             air_damping=d.get("air_damping", 0.5),
             flow_strength=d.get("flow_strength", 1.0),
             subsamples=d.get("subsamples", 10),
+            snap=d.get("snap"),
         )
     
     def todict(self) -> dict:
@@ -87,6 +90,7 @@ class GeometrySourceConfig:
             "air_damping": self.air_damping,
             "flow_strength": self.flow_strength,
             "subsamples": self.subsamples,
+            "snap": self.snap,
         }
 
 
