@@ -1,10 +1,8 @@
 import re
 import math
 import subprocess
-import time
 from dataclasses import dataclass
 from pathlib import Path
-from transflow.config import GeometrySourceConfig
 from typing import Callable, Literal
 from xml.etree import ElementTree
 from xml.etree.ElementTree import Element
@@ -435,17 +433,12 @@ class GeometrySource:
         png_path = Path(png_name)
         try:
             self.write_image(png_path, dpi=dpi, background=background)
-            for _ in range(3):
-                try:
-                    image = PIL.Image.open(png_path)
-                    array = np.array(image)
-                    image.close()
-                    return array[:,:,:3]
-                except PIL.UnidentifiedImageError:
-                    time.sleep(0.1)
-            raise RuntimeError("An error occurred while rendering geometry")
+            image = PIL.Image.open(png_path)
+            array = np.array(image)
+            image.close()
         finally:
             png_path.unlink()
+        return array[:,:,:3]
 
     @classmethod
     def from_config(cls, config: GeometrySourceConfig):
